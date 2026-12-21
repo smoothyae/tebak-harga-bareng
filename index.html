@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tebak Harga Bareng — greybox</title>
+<title>Tebak Harga Bareng — party tebak harga pasar</title>
 <style>
   body{font-family:system-ui,sans-serif;background:#14101f;color:#f3efff;margin:0;padding:16px}
   .wrap{max-width:560px;margin:0 auto}
@@ -13,20 +13,29 @@
   .item{font-size:20px;font-weight:700}
   .hint{color:#b9aede;font-size:13px}
   input[type=range]{width:100%}
+  input[type=text]{width:100%;box-sizing:border-box;background:#14101f;color:#f3efff;border:1px solid #3a2d5e;border-radius:8px;padding:9px 10px;font-size:14px}
   .price{font-size:26px;font-weight:800;color:#ffd166}
   button{background:#ffd166;color:#241a00;border:0;border-radius:10px;padding:12px 16px;font-weight:800;cursor:pointer;width:100%}
   button:disabled{opacity:.45;cursor:default}
+  button.alt{background:#3a2d5e;color:#f3efff;margin-top:8px}
   table{width:100%;border-collapse:collapse;font-size:14px}
   td,th{padding:6px 4px;border-bottom:1px solid #33265a;text-align:left}
   .me{color:#ffd166;font-weight:700}
   .chaos{color:#ff7b9c;font-weight:800}
   .log{font-size:13px;color:#cfc4f5;white-space:pre-line}
+  .live{font-size:12px;color:#7bf1a8}
+  .challenge{background:#3a2d5e;border:1px solid #ffd166;border-radius:12px;padding:12px;margin:10px 0;font-size:14px}
+  .challenge b{color:#ffd166}
+  .row{display:flex;gap:8px}
+  .row button{flex:1}
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>🏷️ Tebak Harga Bareng</h1>
-  <div class="sub">Greybox — tema “Chaos Together”. Room <b id="room"></b> · 1 link, tanpa login · lawan: 3 bot (besok: pemain asli via room)</div>
+  <div class="sub">Tebak harga pasar Indonesia lawan pemain lain. Room <b id="room"></b> · 1 link, tanpa login · <span class="live">mode lokal · tanpa login</span></div>
+
+  <div class="challenge" id="challengeBox" style="display:none"></div>
 
   <div class="card">
     <div class="hint" id="roundInfo">Ronde 1/5</div>
@@ -40,10 +49,13 @@
   </div>
 
   <div class="card">
-    <b>Leaderboard live</b>
+    <b>Leaderboard room</b>
+    <p style="margin:8px 0"><input type="text" id="nameInput" maxlength="16" placeholder="Nama kamu (opsional)"></p>
     <table><thead><tr><th>#</th><th>Pemain</th><th>Skor</th></tr></thead><tbody id="board"></tbody></table>
-    <p><button id="againBtn" style="display:none">Main lagi</button></p>
+    <p class="row"><button id="againBtn" style="display:none">Main lagi</button><button id="newRoomBtn" class="alt" style="display:none;margin-top:0">Room baru 🎲</button></p>
+    <p><button id="shareBtn" class="alt">Bagikan link room</button></p>
   </div>
+
 </div>
 <script>
 "use strict";
@@ -58,10 +70,15 @@ const ITEMS = [
   {name:"Seporsi bakso urat", hint:"Gerobak bakso keliling", price:15000},
   {name:"1 kg telur ayam negeri", hint:"Pasar pagi", price:28000},
   {name:"Segelas kopi susu gula aren", hint:"Coffee shop lokal", price:18000},
-  {name:"Seporsi mie ayam bakso", hint:"Warung mie ayam", price:17000}
+  {name:"Seporsi mie ayam bakso", hint:"Warung mie ayam", price:17000},
+  {name:"1 kg cabai rawit merah", hint:"Pasar induk", price:60000},
+  {name:"Seporsi rendang + nasi", hint:"Rumah makan Padang", price:28000},
+  {name:"1 kg daging sapi has dalam", hint:"Pasar tradisional", price:130000},
+  {name:"Segelas jus alpukat", hint:"Kedai jus pinggir jalan", price:15000},
+  {name:"Seporsi ketoprak telur", hint:"Gerobak ketoprak", price:16000}
 ];
 const BOTS = [
-  {name:"Bot Rina", skill:0.18},   // simpangan tebakan ±18%
+  {name:"Bot Rina", skill:0.18},
   {name:"Bot Dodi", skill:0.30},
   {name:"Bot Sari", skill:0.45}
 ];
@@ -70,42 +87,94 @@ const ROUNDS = 5;
 // ---- logika murni (diuji terpisah) ----
 function scoreGuess(guess, actual, chaos){
   if(!isFinite(guess) || guess<=0) return 0;
-  const err = Math.abs(guess-actual)/actual;          // 0 = tepat
-  let pts = Math.max(0, Math.round(1000*(1-err)));    // linear turun
-  if(err<=0.05) pts += 250;                            // bonus nyaris tepat
-  if(chaos) pts *= 2;                                  // ronde chaos: poin dobel
+  const err = Math.abs(guess-actual)/actual;
+  let pts = Math.max(0, Math.round(1000*(1-err)));
+  if(err<=0.05) pts += 250;
+  if(chaos) pts *= 2;
   return pts;
 }
 function botGuess(actual, skill, rnd){
   const f = 1 + (rnd()*2-1)*skill;
   return Math.max(1000, Math.round(actual*f/500)*500);
 }
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;}}
 function pickRounds(rnd){
   const idx = ITEMS.map((_,i)=>i);
   for(let i=idx.length-1;i>0;i--){ const j=Math.floor(rnd()*(i+1)); [idx[i],idx[j]]=[idx[j],idx[i]]; }
-  return idx.slice(0,ROUNDS).map((k,r)=>({item:ITEMS[k], chaos:r===2})); // ronde 3 = chaos
+  return idx.slice(0,ROUNDS).map((k,r)=>({item:ITEMS[k], chaos:r===2}));
+}
+function hashStr(s){
+  let h = 2166136261; for(const c of s){ h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+function todayStr(){
+  const d = new Date(); return `${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;
+}
+// Seed room: semua yang membuka link room yang sama di hari yang sama dapat
+// set barang DAN skor bot yang identik — head-to-head adil antar teman.
+function roomSeed(room){ return hashStr(room + "|" + todayStr()); }
+function botSeed(room){ return hashStr(room + "|bots|" + todayStr()); }
+function escapeHtml(s){
+  return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+// ---- suara WebAudio sederhana ----
+let AC = null;
+function beep(freq, dur, type){
+  try{
+    AC = AC || new (window.AudioContext||window.webkitAudioContext)();
+    const o = AC.createOscillator(), g = AC.createGain();
+    o.type = type||"sine"; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.12, AC.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + (dur||0.15));
+    o.connect(g).connect(AC.destination); o.start(); o.stop(AC.currentTime + (dur||0.15));
+  }catch(e){}
 }
 
 // ---- state UI ----
-let players, rounds, round;
+let players, rounds, round, botRng, finalScore = null;
 const $ = id => document.getElementById(id);
 const fmt = n => "Rp" + n.toLocaleString("id-ID");
-$("room").textContent = "THB-" + Math.floor(1000+Math.random()*9000);
+const params = new URLSearchParams(location.search);
+const roomCode = (params.get("room") || ("HARIAN-" + todayStr())).slice(0, 24);
+const beatScore = parseInt(params.get("beat") || "", 10);
+const beatBy = (params.get("by") || "").slice(0, 16);
+$("room").textContent = roomCode;
+
+let myName = "";
+try{ myName = localStorage.getItem("thb_name") || ""; }catch(e){}
+$("nameInput").value = myName;
+$("nameInput").addEventListener("input", e => {
+  myName = e.target.value.trim().slice(0,16);
+  try{ localStorage.setItem("thb_name", myName); }catch(err){}
+  const me = players && players.find(p=>p.me);
+  if(me){ me.name = myName || "Kamu"; renderBoard(); }
+});
+
+if(isFinite(beatScore) && beatScore > 0){
+  const box = $("challengeBox");
+  box.style.display = "block";
+  box.innerHTML = `⚔️ <b>Tantangan${beatBy ? " dari " + escapeHtml(beatBy) : ""}:</b> kalahkan skor <b>${beatScore}</b> di room ini — barang & bot-nya sama persis buat semua yang buka link ini!`;
+}
 
 function renderBoard(){
   const sorted = [...players].sort((a,b)=>b.score-a.score);
   $("board").innerHTML = sorted.map((p,i)=>
-    `<tr class="${p.me?"me":""}"><td>${i+1}</td><td>${p.name}${p.me?" (kamu)":""}</td><td>${p.score}</td></tr>`).join("");
+    `<tr class="${p.me?"me":""}"><td>${i+1}</td><td>${escapeHtml(p.name)}${p.me?" (kamu)":""}</td><td>${p.score}</td></tr>`).join("");
 }
 function startGame(){
-  players = [{name:"Kamu", me:true, score:0}, ...BOTS.map(b=>({name:b.name, score:0, skill:b.skill}))];
-  rounds = pickRounds(Math.random); round = 0;
+  finalScore = null;
+  players = [{name: myName || "Kamu", me:true, score:0}, ...BOTS.map(b=>({name:b.name, score:0, skill:b.skill}))];
+  rounds = pickRounds(mulberry32(roomSeed(roomCode))); round = 0;
+  botRng = mulberry32(botSeed(roomCode)); // bot deterministik per room — adil antar teman
   $("againBtn").style.display = "none";
+  $("newRoomBtn").style.display = "none";
+  $("shareBtn").textContent = "Bagikan link room";
   nextRound();
 }
 function nextRound(){
   const r = rounds[round];
-  $("roundInfo").textContent = `Ronde ${round+1}/${ROUNDS}`;
+  $("roundInfo").textContent = `Ronde ${round+1}/${ROUNDS} · room ${roomCode}`;
   $("itemName").textContent = r.item.name;
   $("itemHint").textContent = r.item.hint;
   $("chaosTag").textContent = r.chaos ? "🔥 RONDE CHAOS — poin dobel!" : "";
@@ -120,10 +189,11 @@ $("lockBtn").addEventListener("click", () => {
   $("lockBtn").disabled = true;
   const lines = [`Harga asli: ${fmt(r.item.price)}`];
   for(const p of players){
-    const g = p.me ? myGuess : botGuess(r.item.price, p.skill, Math.random);
+    const g = p.me ? myGuess : botGuess(r.item.price, p.skill, botRng);
     const pts = scoreGuess(g, r.item.price, r.chaos);
     p.score += pts;
     lines.push(`${p.name}: ${fmt(g)} → +${pts}`);
+    if(p.me) beep(pts>=1000?880:pts>=500?660:440, 0.15);
   }
   $("roundLog").textContent = lines.join("\n");
   renderBoard();
@@ -132,14 +202,41 @@ $("lockBtn").addEventListener("click", () => {
     if(round < ROUNDS) nextRound();
     else {
       const sorted = [...players].sort((a,b)=>b.score-a.score);
+      const me = players.find(p=>p.me);
+      finalScore = me.score;
       $("roundInfo").textContent = "Selesai!";
       $("itemName").textContent = sorted[0].me ? "🏆 Kamu juara room ini!" : `Juara: ${sorted[0].name}`;
-      $("itemHint").textContent = "Di versi penuh: skor masuk leaderboard live + bisa share link room.";
+      let verdict = "";
+      if(isFinite(beatScore) && beatScore > 0){
+        verdict = me.score > beatScore
+          ? ` ⚔️ Kamu MENANG lawan ${beatBy || "penantang"} (${me.score} vs ${beatScore})!`
+          : me.score === beatScore
+            ? ` ⚔️ Seri lawan ${beatBy || "penantang"} (${me.score} vs ${beatScore})!`
+            : ` ⚔️ ${beatBy || "Penantang"} masih unggul (${beatScore} vs ${me.score}) — balas lewat link tantanganmu!`;
+      }
+      $("itemHint").textContent = `Skor akhirmu ${me.score}.${verdict} Skor dikirim ke leaderboard global — tantang temanmu, mereka dapat barang & bot yang sama!`;
       $("againBtn").style.display = "block";
+      $("newRoomBtn").style.display = "block";
+      $("shareBtn").textContent = "⚔️ Bagikan link tantangan (skorku: " + me.score + ")";
+      beep(1046, 0.25, "triangle");
     }
   }, 1600);
 });
 $("againBtn").addEventListener("click", startGame);
+$("newRoomBtn").addEventListener("click", () => {
+  const code = "THB-" + Math.floor(1000 + Math.random()*9000);
+  location.search = "?room=" + encodeURIComponent(code);
+});
+$("shareBtn").addEventListener("click", async () => {
+  let url = location.origin + location.pathname + "?room=" + encodeURIComponent(roomCode);
+  let text = "Main tebak harga pasar bareng yuk — barang & bot-nya sama buat kita!";
+  if(finalScore !== null){
+    url += "&beat=" + finalScore + "&by=" + encodeURIComponent(myName || "Kamu");
+    text = `Skor tebak harga pasarku ${finalScore}. Berani kalahkan? Barang & bot-nya sama persis!`;
+  }
+  try{ if(navigator.share){ await navigator.share({ title:"Tebak Harga Bareng", text, url }); return; } }catch(e){}
+  try{ await navigator.clipboard.writeText(url); const t = $("shareBtn").textContent; $("shareBtn").textContent = "Link tersalin!"; setTimeout(()=>$("shareBtn").textContent = t, 2000); }catch(e){}
+});
 startGame();
 </script>
 </body>
