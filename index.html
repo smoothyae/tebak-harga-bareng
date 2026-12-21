@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tebak Harga Bareng — greybox</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#14101f;color:#f3efff;margin:0;padding:16px}
+  .wrap{max-width:560px;margin:0 auto}
+  h1{font-size:22px;margin:4px 0}
+  .sub{color:#b9aede;font-size:13px;margin-bottom:12px}
+  .card{background:#221a38;border:1px solid #3a2d5e;border-radius:12px;padding:14px;margin:10px 0}
+  .item{font-size:20px;font-weight:700}
+  .hint{color:#b9aede;font-size:13px}
+  input[type=range]{width:100%}
+  .price{font-size:26px;font-weight:800;color:#ffd166}
+  button{background:#ffd166;color:#241a00;border:0;border-radius:10px;padding:12px 16px;font-weight:800;cursor:pointer;width:100%}
+  button:disabled{opacity:.45;cursor:default}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  td,th{padding:6px 4px;border-bottom:1px solid #33265a;text-align:left}
+  .me{color:#ffd166;font-weight:700}
+  .chaos{color:#ff7b9c;font-weight:800}
+  .log{font-size:13px;color:#cfc4f5;white-space:pre-line}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🏷️ Tebak Harga Bareng</h1>
+  <div class="sub">Greybox — tema “Chaos Together”. Room <b id="room"></b> · 1 link, tanpa login · lawan: 3 bot (besok: pemain asli via room)</div>
+
+  <div class="card">
+    <div class="hint" id="roundInfo">Ronde 1/5</div>
+    <div class="item" id="itemName">—</div>
+    <div class="hint" id="itemHint">—</div>
+    <div id="chaosTag" class="chaos"></div>
+    <p class="price" id="guessLabel">Rp0</p>
+    <input type="range" id="slider" min="1000" max="200000" step="500" value="15000">
+    <p><button id="lockBtn">Kunci tebakan</button></p>
+    <div class="log" id="roundLog"></div>
+  </div>
+
+  <div class="card">
+    <b>Leaderboard live</b>
+    <table><thead><tr><th>#</th><th>Pemain</th><th>Skor</th></tr></thead><tbody id="board"></tbody></table>
+    <p><button id="againBtn" style="display:none">Main lagi</button></p>
+  </div>
+</div>
+<script>
+"use strict";
+// ---- data: harga acuan pasar Indonesia (perkiraan wajar, Rp) ----
+const ITEMS = [
+  {name:"Seporsi sate madura (10 tusuk)", hint:"Warung kaki lima Jakarta", price:25000},
+  {name:"Segelas es teh manis", hint:"Warung makan biasa", price:5000},
+  {name:"1 kg beras premium", hint:"Pasar tradisional", price:15000},
+  {name:"Seporsi nasi goreng spesial", hint:"Warung tenda malam", price:20000},
+  {name:"1 liter bensin Pertalite", hint:"SPBU resmi", price:10000},
+  {name:"Sebungkus mi instan goreng", hint:"Minimarket", price:3500},
+  {name:"Seporsi bakso urat", hint:"Gerobak bakso keliling", price:15000},
+  {name:"1 kg telur ayam negeri", hint:"Pasar pagi", price:28000},
+  {name:"Segelas kopi susu gula aren", hint:"Coffee shop lokal", price:18000},
+  {name:"Seporsi mie ayam bakso", hint:"Warung mie ayam", price:17000}
+];
+const BOTS = [
+  {name:"Bot Rina", skill:0.18},   // simpangan tebakan ±18%
+  {name:"Bot Dodi", skill:0.30},
+  {name:"Bot Sari", skill:0.45}
+];
+const ROUNDS = 5;
+
+// ---- logika murni (diuji terpisah) ----
+function scoreGuess(guess, actual, chaos){
+  if(!isFinite(guess) || guess<=0) return 0;
+  const err = Math.abs(guess-actual)/actual;          // 0 = tepat
+  let pts = Math.max(0, Math.round(1000*(1-err)));    // linear turun
+  if(err<=0.05) pts += 250;                            // bonus nyaris tepat
+  if(chaos) pts *= 2;                                  // ronde chaos: poin dobel
+  return pts;
+}
+function botGuess(actual, skill, rnd){
+  const f = 1 + (rnd()*2-1)*skill;
+  return Math.max(1000, Math.round(actual*f/500)*500);
+}
+function pickRounds(rnd){
+  const idx = ITEMS.map((_,i)=>i);
+  for(let i=idx.length-1;i>0;i--){ const j=Math.floor(rnd()*(i+1)); [idx[i],idx[j]]=[idx[j],idx[i]]; }
+  return idx.slice(0,ROUNDS).map((k,r)=>({item:ITEMS[k], chaos:r===2})); // ronde 3 = chaos
+}
+
+// ---- state UI ----
+let players, rounds, round;
+const $ = id => document.getElementById(id);
+const fmt = n => "Rp" + n.toLocaleString("id-ID");
+$("room").textContent = "THB-" + Math.floor(1000+Math.random()*9000);
+
+function renderBoard(){
+  const sorted = [...players].sort((a,b)=>b.score-a.score);
+  $("board").innerHTML = sorted.map((p,i)=>
+    `<tr class="${p.me?"me":""}"><td>${i+1}</td><td>${p.name}${p.me?" (kamu)":""}</td><td>${p.score}</td></tr>`).join("");
+}
+function startGame(){
+  players = [{name:"Kamu", me:true, score:0}, ...BOTS.map(b=>({name:b.name, score:0, skill:b.skill}))];
+  rounds = pickRounds(Math.random); round = 0;
+  $("againBtn").style.display = "none";
+  nextRound();
+}
+function nextRound(){
+  const r = rounds[round];
+  $("roundInfo").textContent = `Ronde ${round+1}/${ROUNDS}`;
+  $("itemName").textContent = r.item.name;
+  $("itemHint").textContent = r.item.hint;
+  $("chaosTag").textContent = r.chaos ? "🔥 RONDE CHAOS — poin dobel!" : "";
+  $("roundLog").textContent = "";
+  $("lockBtn").disabled = false;
+  $("slider").value = 15000; $("guessLabel").textContent = fmt(15000);
+  renderBoard();
+}
+$("slider").addEventListener("input", e => $("guessLabel").textContent = fmt(+e.target.value));
+$("lockBtn").addEventListener("click", () => {
+  const r = rounds[round], myGuess = +$("slider").value;
+  $("lockBtn").disabled = true;
+  const lines = [`Harga asli: ${fmt(r.item.price)}`];
+  for(const p of players){
+    const g = p.me ? myGuess : botGuess(r.item.price, p.skill, Math.random);
+    const pts = scoreGuess(g, r.item.price, r.chaos);
+    p.score += pts;
+    lines.push(`${p.name}: ${fmt(g)} → +${pts}`);
+  }
+  $("roundLog").textContent = lines.join("\n");
+  renderBoard();
+  round++;
+  setTimeout(() => {
+    if(round < ROUNDS) nextRound();
+    else {
+      const sorted = [...players].sort((a,b)=>b.score-a.score);
+      $("roundInfo").textContent = "Selesai!";
+      $("itemName").textContent = sorted[0].me ? "🏆 Kamu juara room ini!" : `Juara: ${sorted[0].name}`;
+      $("itemHint").textContent = "Di versi penuh: skor masuk leaderboard live + bisa share link room.";
+      $("againBtn").style.display = "block";
+    }
+  }, 1600);
+});
+$("againBtn").addEventListener("click", startGame);
+startGame();
+</script>
+</body>
+</html>
